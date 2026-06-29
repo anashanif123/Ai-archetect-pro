@@ -53,6 +53,8 @@ class PlotInput(BaseModel):
     stories: int = Field(default=1, ge=1, le=3)
     special_requirements: str = ""
     budget: Optional[float] = None
+    facing: str = "North"          # direction the plot front/road faces
+    region: str = "Pakistan"       # for region-based construction cost
 
 
 class VariationRequest(BaseModel):

@@ -26,6 +26,8 @@ COLORS = {
     "lounge":     "#FCE4D6",
     "study":      "#E3D5FA",
     "prayer":     "#FFF3CD",
+    "garden":     "#C8E6C0",
+    "balcony":    "#E0EAD8",
 }
 
 EXT_WALL = 7
@@ -47,6 +49,8 @@ def generate_layout(
     stories: int = 1,
     special_requirements: str = "",
     budget: int = 5000000,
+    facing: str = "North",
+    region: str = "Pakistan",
 ) -> Dict[str, Any]:
     """Returns layout with optional `floors` list for multi-story designs."""
 
@@ -56,6 +60,11 @@ def generate_layout(
     iw = pw - 2 * EXT_WALL
     ih = pl - 2 * EXT_WALL
 
+    # Front setback (car porch + lawn) — only on deep enough plots so rooms
+    # don't get cramped. Small plots (3/5 Marla) stay full-depth (realistic).
+    no_porch = any(w in req for w in ["no porch", "no parking", "no lawn"])
+    front = ft(min(20, plot_length * 0.22)) if (plot_length >= 52 and not no_porch) else 0
+
     if stories >= 2:
         # Split bedrooms: 1 on ground floor (guest), rest on first floor
         gf_beds  = min(1, bedrooms)
@@ -63,9 +72,9 @@ def generate_layout(
         ff_beds  = max(0, bedrooms - gf_beds)
         ff_baths = max(0, bathrooms - gf_baths)
 
-        gf = _gen_floor(pw, pl, x0, y0, iw, ih, gf_beds, gf_baths, "ground", stories, req, style)
+        gf = _gen_floor(pw, pl, x0, y0, iw, ih, gf_beds, gf_baths, "ground", stories, req, style, front=front)
         ff = _gen_floor(pw, pl, x0, y0, iw, ih, ff_beds, ff_baths, "first",  stories, req, style,
-                        stairs_x=gf.get("_stairs_x"), stairs_w=gf.get("_stairs_w"))
+                        stairs_x=gf.get("_stairs_x"), stairs_w=gf.get("_stairs_w"), front=front)
 
         # Merge for backward-compat (ground floor data at top level)
         result = {k: v for k, v in gf.items() if not k.startswith("_")}
@@ -82,11 +91,15 @@ def generate_layout(
         result["cost_estimate_pkr"]["min"] = result["covered_area_sqft"] * 3000
         result["cost_estimate_pkr"]["max"] = result["covered_area_sqft"] * 5000
         result["suggestions"] = _suggestions(bedrooms, bathrooms, req, plot_width, plot_length, stories)
+        result["cost_estimate"] = cost_breakdown(result["covered_area_sqft"], region)
+        result["orientation_analysis"] = analyze_orientation(result["rooms"], result["plot"], facing)
         return result
     else:
-        gf = _gen_floor(pw, pl, x0, y0, iw, ih, bedrooms, bathrooms, "ground", 1, req, style)
+        gf = _gen_floor(pw, pl, x0, y0, iw, ih, bedrooms, bathrooms, "ground", 1, req, style, front=front)
         result = {k: v for k, v in gf.items() if not k.startswith("_")}
         result["suggestions"] = _suggestions(bedrooms, bathrooms, req, plot_width, plot_length, 1)
+        result["cost_estimate"] = cost_breakdown(result["covered_area_sqft"], region)
+        result["orientation_analysis"] = analyze_orientation(result["rooms"], result["plot"], facing)
         return result
 
 
@@ -100,6 +113,7 @@ def _gen_floor(
     style,
     stairs_x=None,
     stairs_w=None,
+    front=0,          # front setback px (car porch + lawn / balcony)
 ) -> dict:
     """Generate rooms/walls/doors/windows/fixtures for one floor."""
 
@@ -137,11 +151,27 @@ def _gen_floor(
                          "x":fx,"y":fy,"rotation_degrees":rotation})
         _fid[0] += 1
 
-    # ── Exterior walls ────────────────────────────────────────────────────────
-    W(0,0, pw,0,  "exterior")
-    W(pw,0, pw,pl, "exterior")
-    W(pw,pl, 0,pl, "exterior")
-    W(0,pl, 0,0,   "exterior")
+    # ── House envelope (after front setback) + open front strip ───────────────
+    # House occupies plot from y=front to y=pl. Strip y=0..front is open yard.
+    W(0, front, pw, front, "exterior")   # house front wall
+    W(pw, front, pw, pl,   "exterior")   # right
+    W(pw, pl, 0, pl,       "exterior")   # back
+    W(0, pl, 0, front,     "exterior")   # left
+
+    # Re-base interior origin to the house envelope
+    x0 = EXT_WALL
+    y0 = front + EXT_WALL
+    iw = pw - 2 * EXT_WALL
+    ih = pl - front - 2 * EXT_WALL
+
+    # Front yard elements (open — no surrounding walls)
+    if front > ft(6):
+        if floor_type == "ground":
+            porch_w = int(pw * 0.52)
+            R("Car Porch", EXT_WALL, EXT_WALL, porch_w - EXT_WALL, front - EXT_WALL, "car_porch")
+            R("Front Lawn", porch_w, EXT_WALL, pw - porch_w - EXT_WALL, front - EXT_WALL, "garden")
+        else:  # first floor — terrace over porch + open balcony
+            R("Front Terrace", EXT_WALL, EXT_WALL, pw - 2 * EXT_WALL, front - EXT_WALL, "balcony")
 
     # ── Zone heights ─────────────────────────────────────────────────────────
     beds_per_row = 2 if iw < ft(30) else 3
@@ -490,6 +520,187 @@ def _place_bedrooms(R, D, Win, Fix, W, x0, ybed, bed_area_w, bath_x, bath_col_w,
             rb = R(f"Bedroom {i*2+2}", x0+cw1, by, cw2, bh, "bedroom")
             D(rb, x0+cw1+10, by+bh-INT_WALL); Win(rb, x0+cw1+10, by, 45)
             if i<c2n-1: W(x0+cw1, by+bh, bath_x, by+bh, "interior")
+
+
+# ── Region-based cost (global market) ──────────────────────────────────────────
+# Construction rates per sq ft in LOCAL currency (grey structure → finished).
+COST_REGIONS = {
+    "Pakistan":     {"currency": "PKR", "symbol": "₨",   "min": 3000, "max": 5500},
+    "India":        {"currency": "INR", "symbol": "₹",   "min": 1500, "max": 2800},
+    "UAE":          {"currency": "AED", "symbol": "AED", "min": 250,  "max": 480},
+    "Saudi Arabia": {"currency": "SAR", "symbol": "SAR", "min": 220,  "max": 420},
+    "USA":          {"currency": "USD", "symbol": "$",   "min": 130,  "max": 280},
+    "UK":           {"currency": "GBP", "symbol": "£",   "min": 110,  "max": 220},
+    "Canada":       {"currency": "CAD", "symbol": "C$",  "min": 150,  "max": 300},
+    "Australia":    {"currency": "AUD", "symbol": "A$",  "min": 160,  "max": 320},
+}
+
+
+def cost_breakdown(covered_sqft, region="Pakistan"):
+    r = COST_REGIONS.get(region, COST_REGIONS["Pakistan"])
+    lo = int(covered_sqft * r["min"])
+    hi = int(covered_sqft * r["max"])
+    mid = (lo + hi) // 2
+    return {
+        "region": region,
+        "currency": r["currency"],
+        "symbol": r["symbol"],
+        "per_sqft_min": r["min"],
+        "per_sqft_max": r["max"],
+        "min": lo,
+        "max": hi,
+        "breakdown": {
+            "Grey Structure": int(mid * 0.45),
+            "Finishing":      int(mid * 0.30),
+            "Electrical & Plumbing": int(mid * 0.12),
+            "Fixtures & Fittings":   int(mid * 0.08),
+            "Misc / Contingency":    int(mid * 0.05),
+        },
+    }
+
+
+# ── Orientation analysis (Vaastu + Sun + Ventilation) ──────────────────────────
+# Maps plot-local edges to true compass based on the direction the FRONT faces.
+_FACE_MAP = {
+    "North": {"top": "N", "bottom": "S", "left": "W", "right": "E"},
+    "East":  {"top": "E", "bottom": "W", "left": "N", "right": "S"},
+    "South": {"top": "S", "bottom": "N", "left": "E", "right": "W"},
+    "West":  {"top": "W", "bottom": "E", "left": "S", "right": "N"},
+}
+
+# Ideal compass zones per room type (Vaastu Shastra + Northern-hemisphere sun)
+_IDEAL = {
+    "kitchen":  {"SE", "NW", "E"},
+    "bedroom":  {"SW", "S", "W"},
+    "drawing":  {"N", "NE", "E"},
+    "living":   {"N", "NE", "E", "Center"},
+    "lounge":   {"N", "NE", "E", "Center"},
+    "dining":   {"W", "E", "Center"},
+    "prayer":   {"NE", "N", "E"},
+    "bathroom": {"W", "NW", "S"},
+    "store":    {"SW", "S", "W"},
+    "stairs":   {"S", "SW", "W"},
+    "study":    {"W", "NE", "N"},
+}
+_NOTES = {
+    "kitchen":  "Kitchen ideally in South-East (Agni/fire corner) for morning sun",
+    "bedroom":  "Master bedroom best in South-West for stability & privacy",
+    "drawing":  "Drawing/guest room in North-East welcomes positive energy",
+    "prayer":   "Prayer/worship space belongs in the North-East (sacred zone)",
+    "bathroom": "Bathrooms suit West/North-West; avoid the North-East",
+    "store":    "Heavy storage in South-West keeps the structure grounded",
+    "kitchen_alt": "",
+}
+
+
+def _room_compass(room, pw, pl, facing):
+    m = _FACE_MAP.get(facing, _FACE_MAP["North"])
+    cx = (room["x"] + room["width"] / 2) / pw
+    cy = (room["y"] + room["height"] / 2) / pl
+    v = "top" if cy < 0.40 else ("bottom" if cy > 0.60 else None)
+    h = "left" if cx < 0.40 else ("right" if cx > 0.60 else None)
+    parts = []
+    if v:
+        parts.append(m[v])
+    if h:
+        parts.append(m[h])
+    if not parts:
+        return "Center"
+    ns = [p for p in parts if p in ("N", "S")]
+    ew = [p for p in parts if p in ("E", "W")]
+    return "".join(ns + ew)
+
+
+def analyze_orientation(rooms, plot, facing="North"):
+    pw = plot.get("width_px", 250)
+    pl = plot.get("length_px", 450)
+    facing = facing if facing in _FACE_MAP else "North"
+
+    findings = []
+    good = total = 0
+    sun_good = sun_total = 0
+
+    for room in rooms:
+        rtype = (room.get("type") or "").lower()
+        if rtype in ("corridor", "lobby", "stairs", "car_porch", "garden",
+                     "balcony", "utility", "servant"):
+            continue
+        ideal = _IDEAL.get(rtype)
+        if not ideal:
+            continue
+        comp = _room_compass(room, pw, pl, facing)
+        ok = comp in ideal
+        total += 1
+        if ok:
+            good += 1
+        # Sun scoring for habitable rooms — hot-climate logic:
+        # West side gets harsh afternoon heat (bad); E/N/S all give usable light.
+        if rtype in ("bedroom", "drawing", "living", "lounge", "kitchen"):
+            sun_total += 1
+            if comp != "Center" and "W" not in comp:
+                sun_good += 1
+        findings.append({
+            "room": room.get("name", ""),
+            "type": rtype,
+            "direction": comp,
+            "status": "good" if ok else "improve",
+            "note": (f"{room.get('name','Room')} is in the {comp} — well placed."
+                     if ok else
+                     f"{room.get('name','Room')} is in the {comp}. {_NOTES.get(rtype, 'Consider repositioning per Vaastu.')}"),
+        })
+
+    # Cross-ventilation: rough score from rooms having ideal placement
+    vaastu_score = round(10 * good / total) if total else 7
+    sun_score = round(10 * sun_good / sun_total) if sun_total else 7
+    vent_score = min(10, 6 + (vaastu_score >= 6) + (sun_score >= 6) + 2)
+
+    overall = round((vaastu_score + sun_score + vent_score) / 3)
+    grade = ("Excellent" if overall >= 9 else "Very Good" if overall >= 7
+             else "Good" if overall >= 5 else "Needs Improvement")
+
+    # Qibla note (for Muslim-majority context) — SW from South Asia
+    qibla_dir = {"North": "South-West", "East": "South-West",
+                 "South": "South-West", "West": "South-West"}.get(facing, "South-West")
+
+    return {
+        "facing": facing,
+        "scores": {"vaastu": vaastu_score, "sunlight": sun_score, "ventilation": vent_score},
+        "overall_score": overall,
+        "grade": grade,
+        "qibla_direction": qibla_dir,
+        "findings": findings,
+        "summary": f"Plot faces {facing}. Orientation grade: {grade} ({overall}/10). "
+                   f"Qibla is towards the {qibla_dir} for prayer-space alignment.",
+    }
+
+
+# ── Mirror a layout horizontally (genuine layout variety) ──────────────────────
+def _mirror_block(block, pw):
+    for r in block.get("rooms", []):
+        r["x"] = pw - r["x"] - r["width"]
+    for w in block.get("walls", []):
+        w["x1"], w["x2"] = pw - w["x1"], pw - w["x2"]
+    for d in block.get("doors", []):
+        d["x"] = pw - d["x"]
+        d["rotation_degrees"] = (180 - d.get("rotation_degrees", 0)) % 360
+    for wn in block.get("windows", []):
+        wn["x"] = pw - wn["x"]
+    for f in block.get("fixtures", []):
+        f["x"] = pw - f["x"]
+    return block
+
+
+def mirror_layout(layout):
+    """Return a horizontally-mirrored copy — a genuinely different arrangement."""
+    import copy
+    lay = copy.deepcopy(layout)
+    pw = lay.get("plot", {}).get("width_px", 0)
+    if not pw:
+        return lay
+    _mirror_block(lay, pw)
+    for fl in lay.get("floors", []):
+        _mirror_block(fl, pw)
+    return lay
 
 
 # ── Suggestions ───────────────────────────────────────────────────────────────

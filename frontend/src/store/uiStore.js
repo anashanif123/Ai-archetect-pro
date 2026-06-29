@@ -25,6 +25,7 @@ const useUIStore = create((set) => ({
   showCostEstimate: false,
   show3DView: false,
   showArchitectReport: false,
+  showSiteAnalysis: false,
 
   togglePanel: (panel) => set((s) => ({ [panel]: !s[panel] })),
   setPanel: (panel, value) => set({ [panel]: value }),

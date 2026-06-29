@@ -19,6 +19,8 @@ async def api_generate_layout(data: PlotInput):
             stories=data.stories,
             special_requirements=data.special_requirements or "",
             budget=data.budget or 5000000,
+            facing=data.facing or "North",
+            region=data.region or "Pakistan",
         )
         return {"success": True, "layout": layout}
     except Exception as e:

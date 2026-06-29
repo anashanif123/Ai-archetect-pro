@@ -50,6 +50,8 @@ export default function AIInputForm() {
     stories: 1,
     special_requirements: '',
     budget: 4500000,
+    facing: 'North',
+    region: 'Pakistan',
   });
 
   if (!showAIForm) return null;
@@ -219,6 +221,29 @@ export default function AIInputForm() {
                   <div>≈ <span className="text-blue-400 font-semibold">{(plotArea / 225).toFixed(1)} Marla</span></div>
                 </div>
               </div>
+
+              {/* Plot facing — front/road direction (for sun & Vaastu analysis) */}
+              <div>
+                <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2 block">
+                  Plot Facing (saamne wali sarak / road kis taraf hai)
+                </label>
+                <div className="grid grid-cols-4 gap-2">
+                  {['North', 'East', 'South', 'West'].map((dir) => (
+                    <button
+                      key={dir}
+                      onClick={() => handleChange('facing', dir)}
+                      className={`py-2.5 rounded-lg text-sm font-bold transition-all ${
+                        form.facing === dir
+                          ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
+                          : 'bg-white/5 border border-white/10 text-slate-400 hover:border-blue-500/50'
+                      }`}
+                    >
+                      {dir === 'North' ? '⬆ North' : dir === 'East' ? '➡ East' : dir === 'South' ? '⬇ South' : '⬅ West'}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[10px] text-slate-500 mt-1.5">Sun direction aur Vaastu/Qibla analysis ke liye zaroori</p>
+              </div>
             </>
           )}
 
@@ -350,6 +375,38 @@ export default function AIInputForm() {
                     </button>
                   ))}
                 </div>
+              </div>
+
+              {/* Region — drives currency & construction-cost rates (global market) */}
+              <div>
+                <label className="text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2 block">
+                  Region / Market 🌍
+                </label>
+                <div className="grid grid-cols-4 gap-2">
+                  {[
+                    { id: 'Pakistan', flag: '🇵🇰', cur: 'PKR' },
+                    { id: 'India', flag: '🇮🇳', cur: 'INR' },
+                    { id: 'UAE', flag: '🇦🇪', cur: 'AED' },
+                    { id: 'Saudi Arabia', flag: '🇸🇦', cur: 'SAR' },
+                    { id: 'USA', flag: '🇺🇸', cur: 'USD' },
+                    { id: 'UK', flag: '🇬🇧', cur: 'GBP' },
+                    { id: 'Canada', flag: '🇨🇦', cur: 'CAD' },
+                    { id: 'Australia', flag: '🇦🇺', cur: 'AUD' },
+                  ].map((r) => (
+                    <button
+                      key={r.id}
+                      onClick={() => handleChange('region', r.id)}
+                      className={`py-2 rounded-lg text-[11px] font-semibold transition-all ${
+                        form.region === r.id
+                          ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
+                          : 'bg-white/5 border border-white/10 text-slate-400 hover:border-blue-500/50'
+                      }`}
+                    >
+                      {r.flag} {r.cur}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[10px] text-slate-500 mt-1.5">Cost estimate is region ki construction rates par calculate hoga</p>
               </div>
 
               <div>

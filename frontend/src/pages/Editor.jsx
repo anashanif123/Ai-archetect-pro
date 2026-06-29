@@ -9,6 +9,7 @@ import DesignVariations from '../components/ai/DesignVariations';
 import CostEstimate from '../components/ai/CostEstimate';
 import ThreeView from '../components/view3d/ThreeView';
 import ArchitectReport from '../components/ai/ArchitectReport';
+import SiteAnalysis from '../components/ai/SiteAnalysis';
 import useUIStore from '../store/uiStore';
 import useCanvasStore from '../store/canvasStore';
 import useHistoryStore from '../store/historyStore';
@@ -114,6 +115,7 @@ export default function Editor() {
       <CostEstimate />
       <ThreeView />
       <ArchitectReport />
+      <SiteAnalysis />
 
       {/* Design suggestions bar */}
       {layout?.suggestions?.length > 0 && (

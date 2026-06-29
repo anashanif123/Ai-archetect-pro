@@ -153,6 +153,7 @@ def export_to_dxf(layout: dict, project_name: str = "AI Architect Pro Design") -
     msp.add_text("N", dxfattribs={"layer": "TITLE_BLOCK", "height": 0.8, "insert": (na_x - 0.3, na_y + 3.3)})
 
     # ─── Write to bytes ───────────────────────────────────
-    stream = io.BytesIO()
-    doc.write(stream)
-    return stream.getvalue()
+    # ezdxf writes DXF as TEXT — use StringIO then encode to bytes.
+    text_stream = io.StringIO()
+    doc.write(text_stream)
+    return text_stream.getvalue().encode("utf-8")

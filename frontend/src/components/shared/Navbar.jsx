@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Home, PenTool, FolderOpen, Sparkles, Save, Undo2, Redo2, Box, Calculator } from 'lucide-react';
+import { Home, PenTool, FolderOpen, Sparkles, Save, Undo2, Redo2, Box, Calculator, Compass } from 'lucide-react';
 import useCanvasStore from '../../store/canvasStore';
 import useUIStore from '../../store/uiStore';
 import useHistoryStore from '../../store/historyStore';
@@ -65,6 +65,7 @@ export default function Navbar() {
           <div className="w-px h-5 bg-slate-700 mx-1" />
           <NavIconBtn icon={Sparkles} label="AI Generate" onClick={() => togglePanel('showAIForm')} highlight />
           <NavIconBtn icon={Box} label="3D View" onClick={() => togglePanel('show3DView')} />
+          <NavIconBtn icon={Compass} label="Site Analysis (Sun/Vaastu/Qibla)" onClick={() => togglePanel('showSiteAnalysis')} />
           <NavIconBtn icon={Calculator} label="Cost Estimate" onClick={() => togglePanel('showCostEstimate')} />
         </div>
       )}

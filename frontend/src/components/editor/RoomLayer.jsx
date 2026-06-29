@@ -20,6 +20,9 @@ const ROOM_COLORS = {
   prayer:   { fill: '#2a2000', stroke: '#fcd34d', label: '#fde68a' },
   study:    { fill: '#1a1040', stroke: '#a78bfa', label: '#c4b5fd' },
   servant:  { fill: '#2c1810', stroke: '#fb923c', label: '#fdba74' },
+  car_porch:{ fill: '#1f2530', stroke: '#94a3b8', label: '#cbd5e1' },
+  garden:   { fill: '#16301a', stroke: '#4ade80', label: '#86efac' },
+  balcony:  { fill: '#1a2e1c', stroke: '#6ee7b7', label: '#a7f3d0' },
   default:  { fill: '#1e293b', stroke: '#64748b', label: '#94a3b8' },
 };
 
