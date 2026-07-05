@@ -9,6 +9,30 @@ import toast from 'react-hot-toast';
 /**
  * Projects — Saved projects dashboard
  */
+// Mini SVG render of a saved layout (rooms as colored blocks)
+function LayoutPreview({ layout }) {
+  const rooms = layout?.rooms || [];
+  const plot = layout?.plot || {};
+  const pw = plot.width_px || 300;
+  const pl = plot.length_px || 500;
+  if (!rooms.length) return <div className="text-4xl">🏠</div>;
+
+  return (
+    <svg viewBox={`-8 -8 ${pw + 16} ${pl + 16}`} className="h-36 max-w-full" preserveAspectRatio="xMidYMid meet">
+      <rect x={0} y={0} width={pw} height={pl} fill="#0d1829" stroke="#334155" strokeWidth={4} />
+      {rooms.map((r) => (
+        <rect
+          key={r.id}
+          x={r.x} y={r.y} width={r.width} height={r.height}
+          fill={(r.fill_color || '#38bdf8') + '66'}
+          stroke={r.fill_color || '#38bdf8'}
+          strokeWidth={2}
+        />
+      ))}
+    </svg>
+  );
+}
+
 export default function Projects() {
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -103,9 +127,9 @@ export default function Projects() {
                 key={project.id}
                 className="glass-panel rounded-xl overflow-hidden hover:border-primary-500/50 transition-all group"
               >
-                {/* Preview area */}
+                {/* Preview area — mini render of the actual floor plan */}
                 <div className="h-40 bg-dark-bg flex items-center justify-center border-b border-dark-border">
-                  <div className="text-4xl">🏠</div>
+                  <LayoutPreview layout={project.layout} />
                 </div>
 
                 <div className="p-4">

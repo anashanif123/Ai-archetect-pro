@@ -649,7 +649,7 @@ function SceneAccessor({ sceneRef }) {
 // ── Main Component ───────────────────────────────────────────────────────────
 export default function ThreeView() {
   const { show3DView, setPanel } = useUIStore();
-  const { walls, rooms, doors, windows, plot, allFloors } = useCanvasStore();
+  const { walls, rooms, doors, windows, plot, allFloors, currentFloorIndex } = useCanvasStore();
   const [dayMode, setDayMode] = useState(true);
   const [showFurniture, setShowFurniture] = useState(true);
   const [showRoof, setShowRoof] = useState(false);
@@ -717,9 +717,9 @@ export default function ThreeView() {
   const plotL = px2ft(plot?.length_px || 450);
   const diag = Math.max(plotW, plotL);
 
-  // Build floor list — stacked
+  // Build floor list — active floor uses live working state (edits show instantly)
   const floorsData = (allFloors && allFloors.length > 0)
-    ? allFloors
+    ? allFloors.map((fl, i) => (i === currentFloorIndex ? { ...fl, rooms, walls, doors, windows } : fl))
     : [{ rooms, walls, doors, windows }];
   const nFloors = floorsData.length;
   const storeyH = WALL_H + SLAB;

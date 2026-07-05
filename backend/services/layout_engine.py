@@ -63,7 +63,9 @@ def generate_layout(
     # Front setback (car porch + lawn) — only on deep enough plots so rooms
     # don't get cramped. Small plots (3/5 Marla) stay full-depth (realistic).
     no_porch = any(w in req for w in ["no porch", "no parking", "no lawn"])
-    front = ft(min(20, plot_length * 0.22)) if (plot_length >= 52 and not no_porch) else 0
+    # Skip porch when a 1-story plan needs the depth for 4+ bedrooms
+    fits = bedrooms <= 3 or stories >= 2
+    front = ft(min(20, plot_length * 0.22)) if (plot_length >= 52 and not no_porch and fits) else 0
 
     if stories >= 2:
         # Split bedrooms: 1 on ground floor (guest), rest on first floor
@@ -91,6 +93,11 @@ def generate_layout(
         result["cost_estimate_pkr"]["min"] = result["covered_area_sqft"] * 3000
         result["cost_estimate_pkr"]["max"] = result["covered_area_sqft"] * 5000
         result["suggestions"] = _suggestions(bedrooms, bathrooms, req, plot_width, plot_length, stories)
+        clamped = gf.get("_beds_clamped", 0) + ff.get("_beds_clamped", 0)
+        if clamped:
+            result["suggestions"].insert(0,
+                f"Plot too small for {bedrooms} bedrooms at usable sizes — placed "
+                f"{bedrooms - clamped} instead. Consider a bigger plot or more stories.")
         result["cost_estimate"] = cost_breakdown(result["covered_area_sqft"], region)
         result["orientation_analysis"] = analyze_orientation(result["rooms"], result["plot"], facing)
         return result
@@ -98,6 +105,10 @@ def generate_layout(
         gf = _gen_floor(pw, pl, x0, y0, iw, ih, bedrooms, bathrooms, "ground", 1, req, style, front=front)
         result = {k: v for k, v in gf.items() if not k.startswith("_")}
         result["suggestions"] = _suggestions(bedrooms, bathrooms, req, plot_width, plot_length, 1)
+        if gf.get("_beds_clamped"):
+            result["suggestions"].insert(0,
+                f"Plot too small for {bedrooms} bedrooms at usable sizes — placed "
+                f"{bedrooms - gf['_beds_clamped']} instead. Go 2-story to fit all {bedrooms}.")
         result["cost_estimate"] = cost_breakdown(result["covered_area_sqft"], region)
         result["orientation_analysis"] = analyze_orientation(result["rooms"], result["plot"], facing)
         return result
@@ -173,10 +184,27 @@ def _gen_floor(
         else:  # first floor — terrace over porch + open balcony
             R("Front Terrace", EXT_WALL, EXT_WALL, pw - 2 * EXT_WALL, front - EXT_WALL, "balcony")
 
-    # ── Zone heights ─────────────────────────────────────────────────────────
-    beds_per_row = 2 if iw < ft(30) else 3
-    bed_rows     = max(1, math.ceil(max(bedrooms,1) / beds_per_row))
-    min_bed      = max(ft(10), bed_rows * ft(10))
+    # ── Clamp bedrooms to what the floor can physically hold ────────────────
+    # A real architect refuses 5 bedrooms on a 3-Marla single floor — rooms
+    # would become unusable slivers. Cap so every bedroom stays >= ~7ft deep.
+    requested_beds = bedrooms
+    def _abs_min_bed(n):
+        if iw < ft(25):
+            return max(ft(10), n * ft(7) + (ft(5) if bathrooms else 0))
+        nl = math.ceil(n / 2)
+        return max(ft(10), nl * ft(8), ft(5) + (n - nl) * ft(7))
+    while bedrooms > 1 and ft(21) + ft(3) + _abs_min_bed(bedrooms) > ih:
+        bedrooms -= 1
+    beds_clamped = requested_beds - bedrooms
+
+    # ── Zone heights (matched to the corridor-spine bedroom scheme) ─────────
+    nb_ = max(bedrooms, 1)
+    if iw < ft(25):   # narrow: bedrooms stacked in one column + baths on top
+        min_bed = max(ft(12), nb_ * ft(8) + (ft(6) if bathrooms else 0))
+    else:             # wide: two columns; right column also holds bath strip
+        n_l = math.ceil(nb_ / 2)
+        n_r = nb_ - n_l
+        min_bed = max(ft(12), n_l * ft(10), ft(6) + n_r * ft(9))
     corridor_h   = ft(4)      # passage between living and bedrooms
     min_za       = ft(10)
     min_zb       = ft(10)
@@ -254,28 +282,18 @@ def _gen_floor(
         Win(r_living, x0,           yb + 15, 60)
         Win(r_dining, x0 + iw - 1, yb + 15, 50)
 
-        # Zone C — Corridor then bedrooms
+        # Zone C — Corridor + bedroom wing (every room opens onto a corridor)
         ypass  = yc
         ybed   = yc + corridor_h
         bed_zone = zc_h - corridor_h
 
-        bath_col_w = max(ft(5), min(ft(8), int(iw * 0.26)))
-        bed_area_w = iw - bath_col_w
-        bath_x     = x0 + bed_area_w
+        r_corr = R("Corridor / Passage", x0, ypass, iw, corridor_h, "corridor")
+        W(x0, ypass + corridor_h, x0 + iw, ypass + corridor_h, "interior")
+        D(r_corr, x0 + iw//2, ypass)   # from living area
 
-        # Corridor / Passage
-        r_corr = R("Corridor / Passage", x0, ypass, bed_area_w, corridor_h, "corridor")
-        W(x0, ypass + corridor_h, x0 + bed_area_w, ypass + corridor_h, "interior")
-        W(bath_x, yc, bath_x, yd, "interior")
-
-        D(r_corr, x0 + bed_area_w//2, ypass)             # from living area
-        D(r_corr, x0 + bed_area_w//2, ypass + corridor_h) # to bedrooms
-
-        # Bedrooms on ground floor (guest room or 1 main bedroom)
-        if bedrooms == 0:
-            pass  # no bedroom on GF when 2-story with 1 bed (that goes to FF)
-        else:
-            _place_bedrooms(R, D, Win, Fix, W, x0, ybed, bed_area_w, bath_x, bath_col_w, bed_zone, bedrooms, bathrooms)
+        spx = None
+        if bedrooms > 0:
+            spx = _place_bedrooms(R, D, Win, Fix, W, x0, ybed, iw, bed_zone, bedrooms, bathrooms)
 
         # Zone D: Kitchen + Store
         W(x0, yd, x0+iw, yd, "interior")
@@ -285,19 +303,22 @@ def _gen_floor(
             W(x0 + kitchen_w, yd, x0 + kitchen_w, yd + zd_h, "interior")
             r_kit = R("Kitchen",         x0,             yd, kitchen_w, zd_h, "kitchen")
             r_srv = R("Servant Quarter", x0 + kitchen_w, yd, iw - kitchen_w, zd_h, "servant")
-            D(r_srv, x0 + kitchen_w + 5, yd + 10)
+            # servant quarter: separate rear entrance (not through bedrooms)
+            D(r_srv, x0 + kitchen_w + (iw - kitchen_w)//2, yd + zd_h)
             Win(r_srv, x0+iw-1, yd + 15, 40)
         elif iw > ft(18):
             kitchen_w = int(iw * 0.72)
             W(x0 + kitchen_w, yd, x0 + kitchen_w, yd + zd_h, "interior")
             r_kit = R("Kitchen",    x0,             yd, kitchen_w, zd_h, "kitchen")
             r_str = R("Store Room", x0 + kitchen_w, yd, iw - kitchen_w, zd_h, "store")
-            D(r_str, x0 + kitchen_w + 5, yd + 10)
+            # store/pantry opens from the kitchen (standard pantry pattern)
+            D(r_str, x0 + kitchen_w, yd + zd_h//2, rotation=90)
         else:
             kitchen_w = iw
             r_kit = R("Kitchen", x0, yd, iw, zd_h, "kitchen")
 
-        D(r_kit, x0 + 20, yd + zd_h - INT_WALL)
+        # kitchen door from the corridor spine (falls inside kitchen span)
+        D(r_kit, min(spx or (x0 + 20), x0 + kitchen_w - 25), yd)
         Win(r_kit, x0, yd + 15, 50)
         Win(r_kit, x0 + 40, yd + zd_h - 1, 40)
         Fix(r_kit, "kitchen_sink", x0 + 10, yd + 10)
@@ -305,6 +326,12 @@ def _gen_floor(
 
     # ── FIRST FLOOR ──────────────────────────────────────────────────────────
     elif floor_type == "first":
+        # FF back zone doesn't need depth (no kitchen) — give it to bedrooms
+        if zd_h > ft(9):
+            zc_h += zd_h - ft(9)
+            zd_h = ft(9)
+            yd = yc + zc_h
+
         # Zone A: Family Lounge + Stairs Landing
         draw_w  = max(ft(10), int(iw * 0.58))
         stw     = stairs_w or ft(9)
@@ -344,49 +371,65 @@ def _gen_floor(
         ybed   = yc + corridor_h
         bed_zone = zc_h - corridor_h
 
-        bath_col_w = max(ft(5), min(ft(8), int(iw * 0.26)))
-        bed_area_w = iw - bath_col_w
-        bath_x     = x0 + bed_area_w
+        r_corr = R("Corridor / Passage", x0, ypass, iw, corridor_h, "corridor")
+        W(x0, ypass + corridor_h, x0 + iw, ypass + corridor_h, "interior")
+        D(r_corr, x0 + iw//2, ypass)
 
-        r_corr = R("Corridor / Passage", x0, ypass, bed_area_w, corridor_h, "corridor")
-        W(x0, ypass + corridor_h, x0 + bed_area_w, ypass + corridor_h, "interior")
-        W(bath_x, yc, bath_x, yd, "interior")
-
-        D(r_corr, x0 + bed_area_w//2, ypass)
-        D(r_corr, x0 + bed_area_w//2, ypass + corridor_h)
-
+        spx = None
         if bedrooms > 0:
-            _place_bedrooms(R, D, Win, Fix, W, x0, ybed, bed_area_w, bath_x, bath_col_w, bed_zone, bedrooms, bathrooms)
+            spx = _place_bedrooms(R, D, Win, Fix, W, x0, ybed, iw, bed_zone, bedrooms, bathrooms)
 
-        # Zone D: Prayer Room / Study / Store (optional)
+        # Zone D: back zone — spine continues through it so every back room
+        # opens off the corridor (and the bathroom stays a sensible size).
         W(x0, yd, x0+iw, yd, "interior")
         has_prayer = any(w in req for w in ["prayer","namaz","mosque"])
         has_study  = any(w in req for w in ["study","office","library"])
 
-        if has_prayer and iw > ft(14):
-            pray_w = min(ft(12), int(iw * 0.45))
-            W(x0 + pray_w, yd, x0 + pray_w, yd + zd_h, "interior")
-            r_pray = R("Prayer Room", x0,           yd, pray_w,       zd_h, "prayer")
-            r_sto2 = R("Store Room",  x0 + pray_w,  yd, iw - pray_w,  zd_h, "store")
-            D(r_pray, x0 + 10, yd + 10)
-            D(r_sto2, x0 + pray_w + 5, yd + 10)
-        elif has_study and iw > ft(14):
-            study_w = min(ft(12), int(iw * 0.45))
-            W(x0 + study_w, yd, x0 + study_w, yd + zd_h, "interior")
-            r_study = R("Study / Office", x0,           yd, study_w,       zd_h, "study")
-            r_sto2  = R("Store Room",     x0 + study_w, yd, iw - study_w,  zd_h, "store")
-            D(r_study, x0 + 10, yd + 10)
+        if spx and bedrooms >= 2:
+            sp_w = ft(5) if iw >= ft(25) else ft(4)
+            spine_x2 = spx - sp_w // 2
+            right_x2 = spine_x2 + sp_w
+            rsp2 = R("Corridor", spine_x2, yd, sp_w, zd_h, "corridor")
+            W(spine_x2, yd, spine_x2, yd + zd_h, "interior")
+            W(right_x2, yd, right_x2, yd + zd_h, "interior")
+            D(rsp2, spx, yd)   # opening between bedroom spine and back spine
+
+            left_nm, left_t = (("Prayer Room", "prayer") if has_prayer
+                               else (("Study / Office", "study") if has_study
+                               else ("Store Room", "store")))
+            rL = R(left_nm, x0, yd, spine_x2 - x0, zd_h, left_t)
+            D(rL, spine_x2, yd + zd_h//2, rotation=90)
+            Win(rL, x0, yd + zd_h//2, 40)
+
+            rw2 = x0 + iw - right_x2
+            if rw2 > ft(12):
+                # wide plot: laundry (off spine) leads to bath — utility-bath suite
+                lw2 = ft(8)
+                rLau = R("Laundry / Utility", right_x2, yd, lw2, zd_h, "utility")
+                D(rLau, right_x2, yd + zd_h//2, rotation=90)
+                W(right_x2 + lw2, yd, right_x2 + lw2, yd + zd_h, "interior")
+                rR = R("Common Bathroom", right_x2 + lw2, yd, rw2 - lw2, zd_h, "bathroom")
+                D(rR, right_x2 + lw2, yd + zd_h//2, rotation=90)
+                Fix(rR, "toilet", right_x2 + lw2 + 8, yd + 8)
+                Fix(rR, "basin",  right_x2 + lw2 + 8, yd + 32)
+                Win(rR, x0 + iw - 1, yd + zd_h//2, 30)
+            else:
+                rR = R("Common Bathroom", right_x2, yd, rw2, zd_h, "bathroom")
+                D(rR, right_x2, yd + zd_h//2, rotation=90)
+                Fix(rR, "toilet", right_x2 + 8, yd + 8)
+                Fix(rR, "basin",  right_x2 + 8, yd + 32)
+                Win(rR, x0 + iw - 1, yd + zd_h//2, 30)
         else:
-            # Shared bathroom at back
-            bath2_w = max(ft(6), int(iw * 0.38))
-            sto2_w  = iw - bath2_w
-            W(x0 + bath2_w, yd, x0 + bath2_w, yd + zd_h, "interior")
-            r_bth2 = R("Common Bathroom", x0,            yd, bath2_w, zd_h, "bathroom")
-            r_sto2 = R("Store Room",      x0 + bath2_w,  yd, sto2_w,  zd_h, "store")
-            D(r_bth2, x0 + 10, yd + 10)
+            # single-bedroom floor: back zone joins the master suite —
+            # bath capped at 9ft, rest is storage (suite-style access)
+            split = max(x0 + ft(6), min(x0 + ft(9), x0 + int(iw * 0.3)))
+            W(split, yd, split, yd + zd_h, "interior")
+            r_bth2 = R("Attached Bath", x0,    yd, split - x0,      zd_h, "bathroom")
+            r_sto2 = R("Store Room",    split, yd, x0 + iw - split, zd_h, "store")
+            D(r_bth2, x0 + (split - x0) // 2, yd)
             Fix(r_bth2, "toilet", x0 + 8, yd + 8)
             Fix(r_bth2, "basin",  x0 + 8, yd + 32)
-            D(r_sto2, x0 + bath2_w + 5, yd + 10)
+            D(r_sto2, split + 22, yd)
 
     # ── Deduplicate walls ─────────────────────────────────────────────────────
     seen, unique_walls = set(), []
@@ -423,103 +466,183 @@ def _gen_floor(
         # Internal keys (stripped from final output)
         "_stairs_x": stx if floor_type=="ground" else stairs_x,
         "_stairs_w": stw if floor_type=="ground" else stairs_w,
+        "_beds_clamped": beds_clamped,
     }
 
 
 
-# ── Bedroom placement helper ──────────────────────────────────────────────────
-def _place_bedrooms(R, D, Win, Fix, W, x0, ybed, bed_area_w, bath_x, bath_col_w, bed_zone, bedrooms, bathrooms):
-    """Place bedrooms (left area) and bathrooms (right column) in bedroom zone."""
+# ── Bedroom wing — corridor-spine circulation ─────────────────────────────────
+def _place_bedrooms(R, D, Win, Fix, W, x0, ybed, iw, bed_zone, bedrooms, bathrooms):
+    """Place bedrooms around a corridor spine so EVERY room's door opens onto
+    a corridor — never through another bedroom (proper architect circulation).
 
-    # Bathrooms — right column, stacked (cap each to 10ft max)
-    bath_h_each  = min(ft(10), bed_zone // max(1, bathrooms))
-    bath_h_total = bath_h_each * bathrooms
-    for i in range(bathrooms):
-        bh = bath_h_each
-        by = ybed + i * bath_h_each
-        bname = "Bathroom" if bathrooms==1 else ("Master Bathroom" if i==0 else f"Bathroom {i+1}")
-        rb = R(bname, bath_x, by, bath_col_w, max(ft(5), bh), "bathroom")
-        if i < bathrooms-1:
-            W(bath_x, by+bh, bath_x+bath_col_w, by+bh, "interior")
-        D(rb, bath_x+5, by + max(20, bh//3), rotation=90)
-        Fix(rb, "toilet", bath_x+8, by+8)
-        if bh >= ft(7): Fix(rb, "basin",  bath_x+8, by+32)
-        if bh >= ft(9): Fix(rb, "shower", bath_x+8, by+55)
-        Win(rb, bath_x+bath_col_w-1, by+15, 30)
-    # Extra space in bathroom column → utility/laundry room
-    extra_bath_col = bed_zone - bath_h_total
-    if extra_bath_col >= ft(5):
-        eby = ybed + bath_h_total
-        W(bath_x, eby, bath_x+bath_col_w, eby, "interior")
-        ru = R("Laundry / Utility", bath_x, eby, bath_col_w, extra_bath_col, "utility")
-        D(ru, bath_x+5, eby+10)
+    Wide plots  (iw >= 25ft):  | left beds | spine | bath strip / right beds |
+    Narrow plots (iw < 25ft):  | beds stacked        | side spine |
+    Returns the spine centre x so downstream zones can hang doors off it."""
 
-    # Bedrooms — left area
+    x_end = x0 + iw
+    y_end = ybed + bed_zone
+
+    # ── Case 1: single bedroom — master suite with attached bath ────────────
     if bedrooms == 1:
-        # If bed_zone is large, add dressing area below bedroom
-        if bed_zone > ft(15):
-            bh = int(bed_zone * 0.60)
-            rb = R("Master Bedroom", x0, ybed, bed_area_w, bh, "bedroom")
-            W(x0, ybed+bh, bath_x, ybed+bh, "interior")
-            rd = R("Dressing Room", x0, ybed+bh, bed_area_w, bed_zone-bh, "lounge")
-            D(rb, x0+15, ybed+bh-INT_WALL); D(rd, x0+15, ybed+bh+8)
-            Win(rb, x0, ybed+20, 55); Win(rb, x0+30, ybed, 50)
-            Win(rd, x0, ybed+bh+10, 45)
+        col_w = min(ft(9), max(ft(7), int(iw * 0.28)))
+        bed_w = iw - col_w
+        if bed_zone >= ft(18):
+            # don't make a 20ft hall — master on top, sitting room below (suite)
+            mh = int(bed_zone * 0.60)
+            rb = R("Master Bedroom", x0, ybed, bed_w, mh, "bedroom")
+            D(rb, x0 + bed_w // 2, ybed)                # door → corridor above
+            Win(rb, x0, ybed + mh // 2, 55)
+            W(x0, ybed + mh, x0 + bed_w, ybed + mh, "interior")
+            rsit = R("Sitting / Study", x0, ybed + mh, bed_w, bed_zone - mh, "study")
+            D(rsit, x0 + bed_w // 2, ybed + mh)         # suite door from master
+            Win(rsit, x0, ybed + mh + (bed_zone - mh) // 2, 45)
         else:
-            rb = R("Master Bedroom", x0, ybed, bed_area_w, bed_zone, "bedroom")
-            D(rb, x0+15, ybed+bed_zone-INT_WALL); Win(rb, x0, ybed+20, 55); Win(rb, x0+30, ybed, 50)
+            rb = R("Master Bedroom", x0, ybed, bed_w, bed_zone, "bedroom")
+            D(rb, x0 + bed_w // 2, ybed)                # door → corridor above
+            Win(rb, x0, ybed + bed_zone // 2, 55)
+        W(x0 + bed_w, ybed, x0 + bed_w, y_end, "interior")
+        bath_h = min(ft(8), max(ft(6), bed_zone // 2))
+        rbath = R("Attached Bath", x0 + bed_w, ybed, col_w, bath_h, "bathroom")
+        D(rbath, x0 + bed_w + col_w // 2, ybed)         # door → corridor above
+        Fix(rbath, "toilet", x0 + bed_w + 8, ybed + 8)
+        Fix(rbath, "basin",  x0 + bed_w + 8, ybed + 30)
+        Win(rbath, x_end - 1, ybed + 12, 30)
+        if bed_zone - bath_h >= ft(5):
+            W(x0 + bed_w, ybed + bath_h, x_end, ybed + bath_h, "interior")
+            rdr = R("Dressing", x0 + bed_w, ybed + bath_h, col_w, bed_zone - bath_h, "lounge")
+            D(rdr, x0 + bed_w, ybed + bath_h + (bed_zone - bath_h) // 2, rotation=90)
+        return x0 + bed_w + col_w // 2
 
-    elif bedrooms == 2:
-        sh = int(bed_zone*0.55)
-        rb1 = R("Master Bedroom", x0, ybed,    bed_area_w, sh,          "bedroom")
-        rb2 = R("Bedroom 2",      x0, ybed+sh, bed_area_w, bed_zone-sh, "bedroom")
-        W(x0, ybed+sh, bath_x, ybed+sh, "interior")
-        D(rb1, x0+15, ybed+sh-INT_WALL); D(rb2, x0+15, ybed+sh+8)
-        Win(rb1, x0, ybed+20, 55); Win(rb2, x0, ybed+sh+20, 55); Win(rb1, x0+30, ybed, 50)
+    # ── Case 2: narrow plot — bedrooms stacked along a side spine ───────────
+    if iw < ft(25):
+        SP = ft(4)
+        spine_x = x_end - SP
+        spine_cx = spine_x + SP // 2
+        rsp = R("Corridor", spine_x, ybed, SP, bed_zone, "corridor")
+        W(spine_x, ybed, spine_x, y_end, "interior")
+        D(rsp, spine_cx, ybed)                          # opening from top corridor
+        left_w = spine_x - x0
 
-    elif bedrooms == 3:
-        cw1 = max(ft(10), int(bed_area_w*0.52)); cw2 = bed_area_w - cw1
-        W(x0+cw1, ybed, x0+cw1, ybed+bed_zone, "interior")
-        b2h = int(bed_zone*0.52)
-        rb1 = R("Master Bedroom", x0,      ybed,     cw1, bed_zone,    "bedroom")
-        rb2 = R("Bedroom 2",      x0+cw1,  ybed,     cw2, b2h,         "bedroom")
-        rb3 = R("Bedroom 3",      x0+cw1,  ybed+b2h, cw2, bed_zone-b2h,"bedroom")
-        W(x0+cw1, ybed+b2h, bath_x, ybed+b2h, "interior")
-        D(rb1, x0+15, ybed+bed_zone-INT_WALL); D(rb2, x0+cw1+10, ybed+b2h-INT_WALL); D(rb3, x0+cw1+10, ybed+b2h+8)
-        Win(rb1, x0, ybed+20, 55); Win(rb1, x0+20, ybed, 55); Win(rb2, x0+cw1+10, ybed, 45); Win(rb3, x0+cw1+10, ybed+bed_zone-1, 45)
+        y = ybed
+        # bath(s) first (top of stack, close to corridor)
+        nb = min(bathrooms, 2)
+        bath_h = ft(6)
+        while nb and (y_end - ybed) - nb * bath_h < bedrooms * ft(7):
+            nb -= 1
+        for i in range(nb):
+            rbth = R("Bathroom" if nb == 1 else ("Common Bath" if i == 0 else "Bathroom 2"),
+                     x0, y, left_w, bath_h, "bathroom")
+            D(rbth, spine_x, y + bath_h // 2, rotation=90)   # door → spine
+            Fix(rbth, "toilet", x0 + 8, y + 8)
+            Fix(rbth, "basin",  x0 + 8, y + 30)
+            Win(rbth, x0, y + bath_h // 2, 25)
+            W(x0, y + bath_h, spine_x, y + bath_h, "interior")
+            y += bath_h
 
-    elif bedrooms == 4:
-        cw1 = max(ft(10), int(bed_area_w*0.50)); cw2 = bed_area_w-cw1
-        rh1 = int(bed_zone*0.52); rh2 = bed_zone-rh1
-        W(x0+cw1, ybed, x0+cw1, ybed+bed_zone, "interior")
-        W(x0, ybed+rh1, bath_x, ybed+rh1, "interior")
-        rb1 = R("Master Bedroom", x0,     ybed,      cw1, rh1, "bedroom")
-        rb2 = R("Bedroom 2",      x0+cw1, ybed,      cw2, rh1, "bedroom")
-        rb3 = R("Bedroom 3",      x0,     ybed+rh1,  cw1, rh2, "bedroom")
-        rb4 = R("Bedroom 4",      x0+cw1, ybed+rh1,  cw2, rh2, "bedroom")
-        D(rb1, x0+15, ybed+rh1-INT_WALL); D(rb2, x0+cw1+10, ybed+rh1-INT_WALL)
-        D(rb3, x0+15, ybed+rh1+8);        D(rb4, x0+cw1+10, ybed+rh1+8)
-        Win(rb1, x0, ybed+20, 55); Win(rb2, x0+cw1+10, ybed, 50)
-        Win(rb3, x0, ybed+rh1+20, 55); Win(rb4, x0+cw1+10, ybed+bed_zone-1, 50)
+        rem = y_end - y
+        rh = rem // bedrooms
+        for i in range(bedrooms):
+            h = rh if i < bedrooms - 1 else (y_end - y)
+            rb = R("Master Bedroom" if i == 0 else f"Bedroom {i+1}",
+                   x0, y, left_w, h, "bedroom")
+            D(rb, spine_x, y + h // 2, rotation=90)          # door → spine
+            Win(rb, x0, y + h // 2, 50)
+            if i < bedrooms - 1:
+                W(x0, y + h, spine_x, y + h, "interior")
+            y += h
+        return spine_cx
 
+    # ── Case 3: wide plot — central spine, bedrooms both sides ──────────────
+    SP = ft(5)
+    n_left  = math.ceil(bedrooms / 2)
+    n_right = bedrooms - n_left
+    left_w  = (iw - SP) // 2
+    spine_x = x0 + left_w
+    right_x = spine_x + SP
+    right_w = x_end - right_x
+    spine_cx = spine_x + SP // 2
+
+    rsp = R("Corridor", spine_x, ybed, SP, bed_zone, "corridor")
+    W(spine_x, ybed, spine_x, y_end, "interior")
+    W(right_x, ybed, right_x, y_end, "interior")
+    D(rsp, spine_cx, ybed)                               # opening from top corridor
+
+    names = ["Master Bedroom"] + [f"Bedroom {i}" for i in range(2, bedrooms + 1)]
+
+    # Left column — doors east onto the spine, windows on west exterior
+    y = ybed
+    if n_left == 1 and bed_zone >= ft(20):
+        # one room would be a 20ft+ hall — split off a study/dressing
+        bh = int(bed_zone * 0.62)
+        rb = R(names[1] if n_right else names[0], x0, ybed, left_w, bh, "bedroom")
+        D(rb, spine_x, ybed + bh // 2, rotation=90)
+        Win(rb, x0, ybed + bh // 2, 50)
+        W(x0, ybed + bh, spine_x, ybed + bh, "interior")
+        rs = R("Study / Dressing", x0, ybed + bh, left_w, bed_zone - bh, "study")
+        D(rs, spine_x, ybed + bh + (bed_zone - bh) // 2, rotation=90)
+        Win(rs, x0, ybed + bh + (bed_zone - bh) // 2, 40)
     else:
-        cw1 = max(ft(10), int(bed_area_w*0.50)); cw2 = bed_area_w-cw1
-        W(x0+cw1, ybed, x0+cw1, ybed+bed_zone, "interior")
-        c1n = math.ceil(bedrooms/2); c2n = bedrooms-c1n
-        bh1 = bed_zone//c1n; bh2 = bed_zone//max(1,c2n)
-        for i in range(c1n):
-            bh = bh1 if i<c1n-1 else bed_zone-bh1*(c1n-1)
-            by = ybed+i*bh1
-            nm = "Master Bedroom" if i==0 else f"Bedroom {i*2+1}"
-            rb = R(nm, x0, by, cw1, bh, "bedroom")
-            D(rb, x0+15, by+bh-INT_WALL); Win(rb, x0, by+15, 50)
-            if i<c1n-1: W(x0, by+bh, x0+cw1, by+bh, "interior")
-        for i in range(c2n):
-            bh = bh2 if i<c2n-1 else bed_zone-bh2*(c2n-1)
-            by = ybed+i*bh2
-            rb = R(f"Bedroom {i*2+2}", x0+cw1, by, cw2, bh, "bedroom")
-            D(rb, x0+cw1+10, by+bh-INT_WALL); Win(rb, x0+cw1+10, by, 45)
-            if i<c2n-1: W(x0+cw1, by+bh, bath_x, by+bh, "interior")
+        lh = bed_zone // n_left
+        for i in range(n_left):
+            h = lh if i < n_left - 1 else (y_end - y)
+            rb = R(names[1 + i] if n_right else names[i], x0, y, left_w, h, "bedroom")
+            D(rb, spine_x, y + h // 2, rotation=90)
+            Win(rb, x0, y + h // 2, 50)
+            if i < n_left - 1:
+                W(x0, y + h, spine_x, y + h, "interior")
+            y += h
+
+    # Right column — bath strip on top, then bedrooms (incl. Master)
+    bath_h = min(ft(8), max(ft(6), bed_zone // 3))
+    nb = max(1, min(bathrooms, 3))
+    while nb > 1 and right_w // nb < ft(5):
+        nb -= 1
+    bw = right_w // nb
+    last_bath = None
+    for i in range(nb):
+        bx = right_x + i * bw
+        wdt = bw if i < nb - 1 else (x_end - bx)
+        nm = "Common Bath" if i == 0 else ("Master Bath" if i == 1 else f"Bath {i+1}")
+        last_bath = R(nm, bx, ybed, wdt, bath_h, "bathroom")
+        if i == 0:
+            D(last_bath, right_x, ybed + bath_h // 2, rotation=90)  # → spine
+        else:
+            D(last_bath, bx + wdt // 2, ybed + bath_h)              # ↓ attached to master
+        Fix(last_bath, "toilet", bx + 8, ybed + 8)
+        if wdt >= ft(6):
+            Fix(last_bath, "basin", bx + wdt - 20, ybed + 10)
+        if i < nb - 1:
+            W(bx + wdt, ybed, bx + wdt, ybed + bath_h, "interior")
+    Win(last_bath, x_end - 1, ybed + bath_h // 2, 25)
+    W(right_x, ybed + bath_h, x_end, ybed + bath_h, "interior")
+
+    if n_right > 0:
+        ry = ybed + bath_h
+        rzone = y_end - ry
+        if n_right == 1 and rzone >= ft(20):
+            # master + walk-in dressing instead of one 20ft+ hall
+            bh2 = int(rzone * 0.68)
+            rb = R(names[0], right_x, ry, right_w, bh2, "bedroom")
+            D(rb, right_x, ry + bh2 // 2, rotation=90)
+            Win(rb, x_end - 1, ry + bh2 // 2, 50)
+            W(right_x, ry + bh2, x_end, ry + bh2, "interior")
+            rdw = R("Dressing / Walk-in", right_x, ry + bh2, right_w, rzone - bh2, "lounge")
+            D(rdw, right_x, ry + bh2 + (rzone - bh2) // 2, rotation=90)
+            Win(rdw, x_end - 1, ry + bh2 + (rzone - bh2) // 2, 35)
+        else:
+            rh2 = rzone // n_right
+            for i in range(n_right):
+                h = rh2 if i < n_right - 1 else (y_end - ry)
+                nm = names[0] if i == 0 else names[n_left + i]
+                rb = R(nm, right_x, ry, right_w, h, "bedroom")
+                D(rb, right_x, ry + h // 2, rotation=90)     # door ← spine
+                Win(rb, x_end - 1, ry + h // 2, 50)
+                if i < n_right - 1:
+                    W(right_x, ry + h, x_end, ry + h, "interior")
+                ry += h
+    return spine_cx
+
 
 
 # ── Region-based cost (global market) ──────────────────────────────────────────

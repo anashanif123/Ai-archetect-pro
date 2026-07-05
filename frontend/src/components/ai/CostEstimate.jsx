@@ -38,9 +38,10 @@ export default function CostEstimate() {
     }
   };
 
+  const cur = estimate?.symbol || estimate?.currency || 'PKR';
   const formatPKR = (amount) => {
-    if (!amount) return 'PKR 0';
-    return `PKR ${Number(amount).toLocaleString()}`;
+    if (!amount) return `${cur} 0`;
+    return `${cur} ${Number(amount).toLocaleString()}`;
   };
 
   return (

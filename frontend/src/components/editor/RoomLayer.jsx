@@ -120,12 +120,16 @@ export default function RoomLayer({ rooms, scale = 10, selectedId, onSelect, vis
               ));
             })()}
 
-            {/* Corridor arrows */}
-            {room.type === 'corridor' && (
+            {/* Corridor arrows — rotate label along vertical spines */}
+            {room.type === 'corridor' && (room.height > room.width ? (
+              <Text x={room.width/2 + 4} y={room.height/2 - 30}
+                text="⟵  PASSAGE  ⟶" fontSize={Math.max(5, Math.min(9, room.width - 4))}
+                fill="#6b7280" rotation={90} listening={false} />
+            ) : (
               <Text x={room.width/2 - 10} y={room.height/2 - 4}
                 text="⟵  PASSAGE  ⟶" fontSize={Math.max(5, Math.min(9, room.height - 4))}
                 fill="#6b7280" align="center" width={room.width - 8} listening={false} />
-            )}
+            ))}
 
             {/* Selection highlight */}
             {isSelected && (

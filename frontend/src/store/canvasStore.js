@@ -31,13 +31,14 @@ const useCanvasStore = create(
         // Multi-floor
         if (layout.floors && layout.floors.length > 0) {
           state.allFloors = layout.floors;
-          state.currentFloorIndex = 0;
-          const gf = layout.floors[0];
-          state.walls    = gf.walls    || [];
-          state.rooms    = gf.rooms    || [];
-          state.doors    = gf.doors    || [];
-          state.windows  = gf.windows  || [];
-          state.fixtures = gf.fixtures || [];
+          const idx = Math.min(layout.currentFloorIndex || 0, layout.floors.length - 1);
+          state.currentFloorIndex = idx;
+          const fl = layout.floors[idx];
+          state.walls    = fl.walls    || [];
+          state.rooms    = fl.rooms    || [];
+          state.doors    = fl.doors    || [];
+          state.windows  = fl.windows  || [];
+          state.fixtures = fl.fixtures || [];
         } else {
           state.allFloors = [];
           state.currentFloorIndex = 0;
@@ -53,6 +54,15 @@ const useCanvasStore = create(
       set((state) => {
         const floor = state.allFloors[index];
         if (!floor) return;
+        // Save edits of the floor we're leaving so they survive the switch
+        const cur = state.allFloors[state.currentFloorIndex];
+        if (cur) {
+          cur.walls    = state.walls;
+          cur.rooms    = state.rooms;
+          cur.doors    = state.doors;
+          cur.windows  = state.windows;
+          cur.fixtures = state.fixtures;
+        }
         state.currentFloorIndex = index;
         state.walls    = floor.walls    || [];
         state.rooms    = floor.rooms    || [];
@@ -148,6 +158,16 @@ const useCanvasStore = create(
     // ─── Getters ───────────────────────────────────────
     getLayoutJSON: () => {
       const s = get();
+      // Merge current working arrays into the active floor so the snapshot
+      // is complete — otherwise save/undo would lose other floors' data.
+      let floors = null;
+      if (s.allFloors.length > 0) {
+        floors = s.allFloors.map((fl, i) =>
+          i === s.currentFloorIndex
+            ? { ...fl, walls: s.walls, rooms: s.rooms, doors: s.doors, windows: s.windows, fixtures: s.fixtures }
+            : fl
+        );
+      }
       return {
         plot: s.plot,
         scale: s.scale,
@@ -157,10 +177,14 @@ const useCanvasStore = create(
         windows: s.windows,
         fixtures: s.fixtures,
         stairs: s.stairs,
+        ...(floors ? { floors, currentFloorIndex: s.currentFloorIndex, total_stories: floors.length } : {}),
         total_area_sqft: s.layout?.total_area_sqft || 0,
         covered_area_sqft: s.layout?.covered_area_sqft || 0,
         suggestions: s.layout?.suggestions || [],
         cost_estimate_pkr: s.layout?.cost_estimate_pkr || null,
+        cost_estimate: s.layout?.cost_estimate || null,
+        orientation_analysis: s.layout?.orientation_analysis || null,
+        architect_notes: s.layout?.architect_notes || null,
       };
     },
   }))

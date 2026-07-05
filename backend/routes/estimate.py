@@ -1,18 +1,19 @@
 from fastapi import APIRouter, HTTPException
 from models.schemas import CostEstimateRequest
-from services.gemini_service import generate_cost_estimate
-import json
+from services.material_estimator import estimate_materials
 
 router = APIRouter()
 
 
 @router.post("/cost-estimate")
 async def api_cost_estimate(data: CostEstimateRequest):
-    """Generate detailed material list and cost breakdown."""
+    """Detailed material list + cost breakdown.
+
+    Algorithmic quantity takeoff (no AI): instant, deterministic, and derived
+    from the actual wall lengths / room areas in the layout.
+    """
     try:
-        estimate = await generate_cost_estimate(data.layout)
+        estimate = estimate_materials(data.layout)
         return {"success": True, "estimate": estimate}
-    except json.JSONDecodeError:
-        raise HTTPException(status_code=500, detail="AI returned invalid estimate data. Please try again.")
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Cost estimation failed: {str(e)}")
